@@ -69,7 +69,7 @@ export default function RiskPage() {
   let badgeClass = "badge-active";
   let fontClass = "text-profit";
   
-  accounts.forEach((acc: any) => {
+  accounts.forEach((acc) => {
     totalCapitalAtRisk += (acc.currentDrawdown || 0);
     totalDailyLossCounter += (acc.currentDailyLoss || 0);
     totalDailyLimit += (acc.dailyLimit || 0);
@@ -87,7 +87,7 @@ export default function RiskPage() {
   // Asset Exposure logic
   const exposureMap: Record<string, number> = {};
   let totalLots = 0;
-  (trades || []).forEach((t: any) => {
+  (trades || []).forEach((t) => {
     if (t.outcome === "OPEN") {
       exposureMap[t.instrument] = (exposureMap[t.instrument] || 0) + (t.lots || 1);
       totalLots += (t.lots || 1);
@@ -230,7 +230,7 @@ export default function RiskPage() {
               <div className="text-xs font-bold text-primary uppercase tracking-wider">Account Active Status</div>
             </div>
             <div className="space-y-3">
-              {accounts.map((acct: any) => {
+              {accounts.map((acct) => {
                 const statusColors = {
                   ACTIVE: { text: "text-profit" },
                   AT_RISK:   { text: "text-caution" },
@@ -292,7 +292,7 @@ export default function RiskPage() {
 
           {/* Alert feed */}
           <div className="space-y-3 animate-fadeInUp delay-300 max-h-[400px] overflow-y-auto custom-scrollbar pr-2">
-            {allAlerts.length > 0 ? allAlerts.map((a: any) => {
+            {allAlerts.length > 0 ? allAlerts.map((a) => {
               const isCritical = a.type === "CRITICAL";
               return (
                 <div

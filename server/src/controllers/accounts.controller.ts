@@ -1,123 +1,152 @@
-import { Response } from 'express';
-import { prisma } from '../prisma';
-import { AuthRequest } from '../middleware/auth.middleware';
+import { Response } from "express";
+import { z } from "zod";
+import { prisma } from "../prisma";
+import { AuthRequest } from "../middleware/auth.middleware";
+import { assessAccount, type AccountRisk } from "../domain/risk";
+
+/** Drawdown levels that raise a standing alert, worst first. */
+const ALERT_RULES = [
+  { atUsage: 0.9, type: "CRITICAL", title: "Critical Drawdown", threshold: "90%" },
+  { atUsage: 0.7, type: "WARNING", title: "Drawdown Warning", threshold: "70%" },
+] as const;
+
+/**
+ * Raise at most one alert per account per day for whichever threshold it has
+ * crossed.
+ *
+ * The previous version issued a `findFirst` plus a possible `create` inside a
+ * per-account loop — an N+1 pattern that also ran on every dashboard render.
+ * Here the existing alerts are fetched once and only genuinely new ones are
+ * written, in a single `createMany`.
+ */
+async function syncDrawdownAlerts(
+  userId: string,
+  accounts: { firmName: string; risk: AccountRisk }[],
+): Promise<void> {
+  const dueToday = accounts.flatMap(({ firmName, risk }) => {
+    const rule = ALERT_RULES.find((r) => risk.drawdownUsage >= r.atUsage);
+    return rule ? [{ rule, firmName }] : [];
+  });
+  if (dueToday.length === 0) return;
+
+  const startOfDay = new Date();
+  startOfDay.setHours(0, 0, 0, 0);
+
+  const existing = await prisma.alert.findMany({
+    where: {
+      userId,
+      createdAt: { gte: startOfDay },
+      title: { in: [...new Set(dueToday.map((d) => d.rule.title))] },
+    },
+    select: { title: true, message: true },
+  });
+  const alreadyRaised = new Set(existing.map((a) => `${a.title}::${a.message}`));
+
+  const toCreate = dueToday
+    .map(({ rule, firmName }) => ({
+      userId,
+      type: rule.type,
+      title: rule.title,
+      message: `Account ${firmName} has crossed the ${rule.threshold} drawdown threshold.`,
+    }))
+    .filter((a) => !alreadyRaised.has(`${a.title}::${a.message}`));
+
+  if (toCreate.length > 0) {
+    await prisma.alert.createMany({ data: toCreate });
+  }
+}
 
 export const getAccounts = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const userId = req.user!.id;
+
     const accounts = await prisma.account.findMany({
       where: { userId },
-      orderBy: { createdAt: 'desc' },
-      include: {
-        trades: true,
-        _count: {
-          select: { trades: true }
-        }
-      }
+      orderBy: { createdAt: "desc" },
+      include: { trades: { select: { pnl: true, closedAt: true } } },
     });
 
-    const enrichedAccounts = await Promise.all(accounts.map(async (acc: any) => {
-      let totalPnl = 0;
-      let dailyPnl = 0;
-      const today = new Date().toISOString().split('T')[0];
+    const assessed = accounts.map((account) => {
+      const { trades, ...rest } = account;
+      return { account: rest, risk: assessAccount(account, trades) };
+    });
 
-      acc.trades.forEach((t: any) => {
-        if (t.pnl) {
-          totalPnl += t.pnl;
-          if (t.closedAt && t.closedAt.toISOString().split('T')[0] === today) {
-            dailyPnl += t.pnl;
-          }
-        }
-      });
+    // Alerting is a side effect of reading the dashboard, so it must never
+    // fail the read itself — log and serve the accounts regardless.
+    await syncDrawdownAlerts(
+      userId,
+      assessed.map(({ account, risk }) => ({ firmName: account.firmName, risk })),
+    ).catch((error) => console.error("[accounts] alert sync failed", error));
 
-      const current_loss = dailyPnl < 0 ? Math.abs(dailyPnl) : 0;
-      const current_drawdown = totalPnl < 0 ? Math.abs(totalPnl) : 0;
-      
-      const drawdown_usage = acc.totalDrawdownLimit > 0 ? (current_drawdown / acc.totalDrawdownLimit) : 0;
-      const daily_loss_usage = acc.dailyLimit > 0 ? (current_loss / acc.dailyLimit) : 0;
-
-      let status = 'ACTIVE';
-      if (drawdown_usage >= 0.85 || daily_loss_usage >= 1.0) {
-         status = 'BREACHED';
-      } else if (drawdown_usage >= 0.60 || daily_loss_usage >= 0.60) {
-         status = 'AT_RISK';
-      }
-
-      const { trades, ...accountData } = acc;
-
-      const eod = new Date();
-      eod.setHours(0,0,0,0);
-      
-      if (drawdown_usage >= 0.9) {
-        const found = await prisma.alert.findFirst({ where: { userId, title: 'Critical Drawdown', createdAt: { gte: eod } } });
-        if (!found) await prisma.alert.create({ data: { userId, type: 'CRITICAL', title: 'Critical Drawdown', message: `Account ${acc.firmName} has crossed 90% drawdown threshold.` }});
-      } else if (drawdown_usage >= 0.7) {
-        const found = await prisma.alert.findFirst({ where: { userId, title: 'Drawdown Warning', createdAt: { gte: eod } } });
-        if (!found) await prisma.alert.create({ data: { userId, type: 'WARNING', title: 'Drawdown Warning', message: `Account ${acc.firmName} has crossed 70% drawdown threshold.` }});
-      }
-
-      return {
-        ...accountData,
-        currentDrawdown: current_drawdown,
-        currentDailyLoss: current_loss,
-        totalDrawdown: acc.totalDrawdownLimit,
-        status
-      };
-    }));
-
-    res.json(enrichedAccounts);
+    res.json(
+      assessed.map(({ account, risk }) => ({
+        ...account,
+        status: risk.status,
+        currentDrawdown: risk.currentDrawdown,
+        drawdownUsage: risk.drawdownUsage,
+        totalDrawdown: account.totalDrawdownLimit,
+        currentDailyLoss: risk.currentDailyLoss,
+        dailyLossUsage: risk.dailyLossUsage,
+      })),
+    );
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: 'Error fetching accounts' });
+    console.error("[accounts] list failed", error);
+    res.status(500).json({ message: "Error fetching accounts" });
   }
 };
 
-export const createAccount = async (req: AuthRequest, res: Response): Promise<void> => {
-  try {
-    const userId = req.user!.id;
-    const { firmName, firmCode, phase, balance, dailyLimit, totalDrawdownLimit, target } = req.body;
+const createAccountSchema = z.object({
+  firmName: z.string().trim().min(1).max(100),
+  firmCode: z.string().trim().min(1).max(10),
+  phase: z.string().trim().max(50).optional(),
+  balance: z.coerce.number().nonnegative(),
+  dailyLimit: z.coerce.number().nonnegative(),
+  totalDrawdownLimit: z.coerce.number().nonnegative(),
+  target: z.coerce.number().nonnegative().nullable().optional(),
+});
 
+export const createAccount = async (req: AuthRequest, res: Response): Promise<void> => {
+  const parsed = createAccountSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(422).json({
+      message: "Validation failed",
+      errors: Object.fromEntries(
+        parsed.error.issues.map((i) => [i.path.join("."), i.message]),
+      ),
+    });
+    return;
+  }
+
+  try {
     const newAccount = await prisma.account.create({
       data: {
-        userId,
-        firmName,
-        firmCode,
-        phase: phase || 'Funded',
-        balance: Number(balance),
-        dailyLimit: Number(dailyLimit),
-        totalDrawdownLimit: Number(totalDrawdownLimit),
-        target: target ? Number(target) : null,
+        userId: req.user!.id,
+        ...parsed.data,
+        phase: parsed.data.phase || "Funded",
+        target: parsed.data.target ?? null,
       },
     });
-
     res.status(201).json(newAccount);
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: 'Error creating account' });
+    console.error("[accounts] create failed", error);
+    res.status(500).json({ message: "Error creating account" });
   }
 };
 
 export const getAccountStats = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const userId = req.user!.id;
-    
-    // Aggregate some stats - e.g. sum of balances
     const stats = await prisma.account.aggregate({
-      where: { userId },
-      _sum: {
-        balance: true,
-      },
-      _count: {
-        id: true,
-      }
+      where: { userId: req.user!.id },
+      _sum: { balance: true },
+      _count: { id: true },
     });
 
     res.json({
-      totalBalance: stats._sum.balance || 0,
-      activeAccounts: stats._count.id || 0,
+      totalBalance: stats._sum.balance ?? 0,
+      activeAccounts: stats._count.id,
     });
   } catch (error) {
-    console.error(error);
-    res.status(500).json({ message: 'Error fetching account stats' });
+    console.error("[accounts] stats failed", error);
+    res.status(500).json({ message: "Error fetching account stats" });
   }
 };

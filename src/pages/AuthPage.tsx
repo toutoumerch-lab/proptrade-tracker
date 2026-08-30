@@ -44,7 +44,7 @@ export default function AuthPage() {
       }
       toast.success(isLogin ? "Welcome back!" : "Account created successfully");
       login(data, data.token);
-    } catch (error: any) {
+    } catch (error) {
       toast.error(error.message);
     } finally {
       setLoading(false);

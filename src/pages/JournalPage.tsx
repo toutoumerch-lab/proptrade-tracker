@@ -1,7 +1,14 @@
 import { useState } from "react";
 import Papa from "papaparse";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { fetchTrades, fetchAccounts, createTrade, bulkCreateTrades } from "@/lib/api";
+import {
+  fetchTrades,
+  fetchAccounts,
+  createTrade,
+  bulkCreateTrades,
+  type TradeDirection,
+  type TradeOutcome,
+} from "@/lib/api";
 import { BookOpen, Upload, ChevronLeft, ChevronRight, Filter, Download, Lightbulb } from "lucide-react";
 import { strategyTags } from "@/data/mockData";
 import { cn } from "@/lib/utils";
@@ -36,7 +43,7 @@ export default function JournalPage() {
       toast.success("Trade logged successfully");
       setForm(prev => ({ ...prev, instrument: "", entry: "", exit: "", lots: "", pnl: "" }));
     },
-    onError: (err: any) => {
+    onError: (err: Error) => {
       toast.error(err.message || "Failed to log trade");
     }
   });
@@ -46,19 +53,21 @@ export default function JournalPage() {
       toast.error("Please fill in Account, Instrument, Entry, and Lots");
       return;
     }
+    // The form holds strings; the API expects numbers. Converting here rather
+    // than sending strings avoids the server coercing "" to 0.
     const pnlNum = form.pnl ? Number(form.pnl) : null;
-    let outcome = "OPEN";
-    if (pnlNum !== null) {
-      outcome = pnlNum > 0 ? "WIN" : (pnlNum < 0 ? "LOSS" : "BREAK_EVEN");
-    }
+    const outcome: TradeOutcome =
+      pnlNum === null ? "OPEN" : pnlNum > 0 ? "WIN" : pnlNum < 0 ? "LOSS" : "BREAK_EVEN";
 
     mutation.mutate({
       ...form,
-      entryPrice: form.entry,
-      exitPrice: form.exit || undefined,
-      pnl: form.pnl || undefined,
+      entryPrice: Number(form.entry),
+      exitPrice: form.exit ? Number(form.exit) : undefined,
+      lots: Number(form.lots),
+      pnl: pnlNum ?? undefined,
+      direction: form.direction as TradeDirection,
       outcome,
-      closedAt: form.exit ? new Date().toISOString() : undefined
+      closedAt: form.exit ? new Date().toISOString() : undefined,
     });
   };
 
@@ -74,7 +83,7 @@ export default function JournalPage() {
       toast.success(`Successfully imported ${data.count} trades!`);
       setImportAccountId("");
     },
-    onError: (err: any) => {
+    onError: (err: Error) => {
       toast.error(err.message || "Failed to import trades");
     }
   });
@@ -93,7 +102,7 @@ export default function JournalPage() {
       header: true,
       skipEmptyLines: true,
       complete: (results) => {
-        const mapped = results.data.map((row: any) => {
+        const mapped = results.data.map((row) => {
            const getField = (keys: string[]) => {
              const key = Object.keys(row).find(k => keys.includes(k.toLowerCase().trim()));
              return key ? row[key] : undefined;
@@ -108,10 +117,10 @@ export default function JournalPage() {
            const typeStr = getField(['type', 'direction', 'side']);
            const sessionStr = getField(['session', 'time', 'trading session']);
 
-           let direction = "LONG";
-           if (typeStr && typeof typeStr === 'string' && (typeStr.toLowerCase().includes('sell') || typeStr.toLowerCase().includes('short'))) {
-              direction = "SHORT";
-           }
+           const isShort =
+             typeof typeStr === "string" &&
+             /sell|short/i.test(typeStr);
+           const direction: TradeDirection = isShort ? "SHORT" : "LONG";
 
            return {
               accountId: importAccountId,
@@ -121,7 +130,7 @@ export default function JournalPage() {
               exitPrice: exitStr ? parseFloat(String(exitStr).replace(/[^0-9.-]/g, '')) : null,
               lots: 1,
               pnl,
-              outcome: pnl > 0 ? "WIN" : (pnl < 0 ? "LOSS" : "BREAK_EVEN"),
+              outcome: (pnl > 0 ? "WIN" : pnl < 0 ? "LOSS" : "BREAK_EVEN") as TradeOutcome,
               strategyTag: "CSV Import",
               session: sessionStr || "Unknown",
               closedAt: new Date().toISOString()
@@ -131,7 +140,7 @@ export default function JournalPage() {
         bulkMutation.mutate({ trades: mapped });
         e.target.value = "";
       },
-      error: (error: any) => {
+      error: (error) => {
         toast.error("Error parsing CSV: " + error.message);
       }
     });
@@ -141,18 +150,18 @@ export default function JournalPage() {
   const [filterSession, setFilterSession] = useState("ALL");
 
   const unfilteredTrades = trades || [];
-  const displayedTrades = unfilteredTrades.filter((t: any) => {
+  const displayedTrades = unfilteredTrades.filter((t) => {
     if (filterStrategy !== "ALL" && t.strategyTag !== filterStrategy) return false;
     if (filterSession !== "ALL" && t.session !== filterSession) return false;
     return true;
   });
 
-  const wins = displayedTrades.filter((t: any) => t.outcome === "WIN").length;
+  const wins = displayedTrades.filter((t) => t.outcome === "WIN").length;
   const winRate = displayedTrades.length > 0 ? Math.round((wins / displayedTrades.length) * 100) : 0;
   
   let grossProfit = 0;
   let grossLoss = 0;
-  displayedTrades.forEach((t: any) => {
+  displayedTrades.forEach((t) => {
     if (t.pnl > 0) grossProfit += t.pnl;
     if (t.pnl < 0) grossLoss += Math.abs(t.pnl);
   });
@@ -199,7 +208,7 @@ export default function JournalPage() {
                 className="w-full bg-surface-2 border border-border rounded px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary/50 transition-colors"
               >
                 <option value="">Select account...</option>
-                {accounts?.map((a: any) => <option key={a.id} value={a.id}>{a.firmName} ({a.firmCode})</option>)}
+                {accounts?.map((a) => <option key={a.id} value={a.id}>{a.firmName} ({a.firmCode})</option>)}
               </select>
             </div>
 
@@ -347,7 +356,7 @@ export default function JournalPage() {
                 className="w-full bg-surface-2 border border-border rounded px-3 py-2 text-sm text-foreground focus:outline-none focus:border-primary/50 transition-colors"
               >
                 <option value="">Select target account...</option>
-                {accounts?.map((a: any) => <option key={a.id} value={a.id}>{a.firmName} ({a.firmCode})</option>)}
+                {accounts?.map((a) => <option key={a.id} value={a.id}>{a.firmName} ({a.firmCode})</option>)}
               </select>
             </div>
 
@@ -420,7 +429,7 @@ export default function JournalPage() {
               </tr>
             </thead>
             <tbody>
-              {displayedTrades.length > 0 ? displayedTrades.map((t: any) => (
+              {displayedTrades.length > 0 ? displayedTrades.map((t) => (
                 <tr key={t.id} className="border-b border-border last:border-0 table-row-hover transition-colors">
                   <td className="px-5 py-3">
                     <div className="font-semibold text-foreground">{t.instrument}</div>

@@ -18,12 +18,26 @@ const statusLabelMap: Record<string, string> = {
   MONITORING:    "MONITORING",
 };
 
-const CustomTooltip = ({ active, payload, label }: any) => {
+interface TooltipPayloadItem {
+  name?: string | number;
+  value?: string | number;
+  fill?: string;
+}
+
+const CustomTooltip = ({
+  active,
+  payload,
+  label,
+}: {
+  active?: boolean;
+  payload?: TooltipPayloadItem[];
+  label?: string | number;
+}) => {
   if (active && payload?.length) {
     return (
       <div className="card-surface rounded p-2 text-xs border border-border-strong">
         <div className="text-muted-foreground mb-1">{label}</div>
-        {payload.map((p: any) => (
+        {payload.map((p) => (
           <div key={p.name} className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full" style={{ background: p.fill }} />
             <span style={{ color: p.fill }}>{p.name}: {p.value}</span>
@@ -43,14 +57,14 @@ export default function AnalyticsPage() {
   const accountsList = accounts || [];
 
   // Metrics
-  const wins = tradesList.filter((t: any) => t.outcome === "WIN");
-  const losses = tradesList.filter((t: any) => t.outcome === "LOSS");
+  const wins = tradesList.filter((t) => t.outcome === "WIN");
+  const losses = tradesList.filter((t) => t.outcome === "LOSS");
   
   const winRate = tradesList.length > 0 ? ((wins.length / tradesList.length) * 100).toFixed(1) + "%" : "0%";
   
   let grossProfit = 0;
   let grossLoss = 0;
-  tradesList.forEach((t: any) => {
+  tradesList.forEach((t) => {
     if (t.pnl > 0) grossProfit += t.pnl;
     if (t.pnl < 0) grossLoss += Math.abs(t.pnl);
   });
@@ -62,7 +76,7 @@ export default function AnalyticsPage() {
 
   let totalDrawdown = 0;
   let totalDrawdownLimit = 0;
-  accountsList.forEach((acc: any) => {
+  accountsList.forEach((acc) => {
     totalDrawdown += (acc.currentDrawdown || 0);
     totalDrawdownLimit += (acc.totalDrawdownLimit || 0);
   });
@@ -76,8 +90,15 @@ export default function AnalyticsPage() {
   ];
 
   // Session
-  const sessionData: any = {};
-  tradesList.forEach((t: any) => {
+  interface SessionVolume {
+    time: string;
+    london: number;
+    newYork: number;
+    asian: number;
+    unknown: number;
+  }
+  const sessionData: Record<string, SessionVolume> = {};
+  tradesList.forEach((t) => {
     const s = t.session || "Unknown";
     const date = new Date(t.openedAt).toLocaleDateString(undefined, { weekday: 'short' });
     if (!sessionData[date]) sessionData[date] = { time: date, london: 0, newYork: 0, asian: 0, unknown: 0 };
@@ -90,7 +111,7 @@ export default function AnalyticsPage() {
 
   // Best/Worst
   const instrumentPnl: Record<string, number> = {};
-  tradesList.forEach((t: any) => {
+  tradesList.forEach((t) => {
     instrumentPnl[t.instrument] = (instrumentPnl[t.instrument] || 0) + (t.pnl || 0);
   });
   let bestPerf = { instrument: "N/A", pnl: 0 };
@@ -101,9 +122,16 @@ export default function AnalyticsPage() {
   });
 
   // Matrix
-  const propFirmMatrix = accountsList.map((acc: any) => {
-    let accPnl = 0;
-    (acc.trades || []).forEach((t: any) => { if (t.pnl) accPnl += t.pnl; });
+  // The accounts endpoint returns risk fields but not the trade rows, so
+  // per-firm P&L is derived from the trades query. Reading `acc.trades` here
+  // always saw `undefined` and reported every firm as flat.
+  const pnlByAccount = tradesList.reduce<Record<string, number>>((acc, t) => {
+    acc[t.accountId] = (acc[t.accountId] ?? 0) + (t.pnl ?? 0);
+    return acc;
+  }, {});
+
+  const propFirmMatrix = accountsList.map((acc) => {
+    const accPnl = pnlByAccount[acc.id] ?? 0;
     return {
       code: acc.firmCode, name: acc.firmName, color: acc.firmColor || "#38bdf8",
       totalPnl: accPnl, payoutFreq: "Bi-weekly", slippageAvg: 1.2,
@@ -149,7 +177,7 @@ export default function AnalyticsPage() {
 
       {/* Metric cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {dynamicMetricCards.map(({ label, value, sub, subClass, border, bars, note }: any, i) => (
+        {dynamicMetricCards.map(({ label, value, sub, subClass, border, bars, note }, i) => (
           <div
             key={label}
             className={cn("card-surface rounded p-4 border-l-2 animate-fadeInUp", border)}
@@ -260,7 +288,7 @@ export default function AnalyticsPage() {
               </tr>
             </thead>
             <tbody>
-              {propFirmMatrix.length > 0 ? propFirmMatrix.map((firm: any, i: number) => (
+              {propFirmMatrix.length > 0 ? propFirmMatrix.map((firm, i: number) => (
                 <tr key={firm.code} className="border-b border-border last:border-0 table-row-hover transition-colors"
                   style={{ animationDelay: `${i * 80 + 500}ms` }}
                 >

@@ -1,0 +1,34 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: proptrade
+      POSTGRES_PASSWORD: proptrade
+      POSTGRES_DB: proptrade
+    ports:
+      - "5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U proptrade"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ./server
+    environment:
+      DATABASE_URL: postgresql://proptrade:proptrade@db:5432/proptrade?schema=public
+      # Development-only value. Production must supply a real secret.
+      JWT_SECRET: local-development-secret-at-least-32-chars
+      CORS_ORIGINS: http://localhost:5173
+      PORT: 5000
+    ports:
+      - "5000:5000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db-data:
