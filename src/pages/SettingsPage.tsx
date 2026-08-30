@@ -35,7 +35,7 @@ export default function SettingsPage() {
       const updatedUser = await res.json();
       updateUser(updatedUser);
       toast.success("Profile updated successfully");
-    } catch (error: any) {
+    } catch (error) {
       toast.error(error.message);
     } finally {
       setLoading(false);

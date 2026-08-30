@@ -15,10 +15,10 @@ export default function AccountsPage() {
 
   const accountsData = data || [];
 
-  const totalBuyingPower = accountsData.reduce((s: any, a: any) => s + Number(a.balance), 0);
+  const totalBuyingPower = accountsData.reduce((sum, a) => sum + a.balance, 0);
   const totalProfit = 0; // Aggregated on backend usually
   const avgDrawdown = 0; // Aggregated on backend array sum
-  const funded = accountsData.filter((a: any) => a.status === "ACTIVE").length;
+  const funded = accountsData.filter((a) => a.status === "ACTIVE").length;
 
   return (
     <div className="space-y-5">
@@ -80,7 +80,7 @@ export default function AccountsPage() {
             <tbody>
               {accountsData.map((acct, i) => {
                 const cfg = statusConfig[acct.status as keyof typeof statusConfig];
-                const drawPct = (acct.currentDrawdown / acct.totalDrawdown) * 100;
+                const drawPct = Math.round(acct.drawdownUsage * 100);
                 return (
                   <tr
                     key={acct.id}
@@ -96,7 +96,7 @@ export default function AccountsPage() {
                           {acct.firmCode}
                         </div>
                         <div>
-                          <div className="font-semibold text-foreground">{acct.firm}</div>
+                          <div className="font-semibold text-foreground">{acct.firmName}</div>
                           <div className="text-2xs text-muted-foreground">{acct.phase}</div>
                         </div>
                       </div>
@@ -117,7 +117,7 @@ export default function AccountsPage() {
                         <span className="font-mono text-xs text-muted-foreground">${acct.totalDrawdown.toLocaleString()}</span>
                       </div>
                     </td>
-                    <td className="px-5 py-3 font-mono text-profit">${acct.target.toLocaleString()}</td>
+                    <td className="px-5 py-3 font-mono text-profit">${acct.target?.toLocaleString() ?? "—"}</td>
                     <td className="px-5 py-3">
                       <span className={cn("text-2xs font-bold px-2 py-0.5 rounded inline-flex items-center gap-1", cfg.cls)}>
                         <cfg.icon className={cn("w-3 h-3", cfg.iconClass)} />

@@ -6,7 +6,7 @@ import {
   TrendingUp, TrendingDown, Shield, Wallet, Activity, Users, Zap, Newspaper, ArrowUpRight,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { fetchAnalyticsSummary, fetchEquityCurve, fetchAccounts, fetchTrades } from "@/lib/api";
+import { fetchAnalyticsSummary, fetchEquityCurve, fetchAccounts, fetchTrades, type AnalyticsSummary } from "@/lib/api";
 import { mockRecentWins, mockNews } from "@/data/mockData";
 import { cn } from "@/lib/utils";
 
@@ -68,7 +68,21 @@ function HealthGauge({ score }: { score: number }) {
   );
 }
 
-const CustomTooltip = ({ active, payload, label }: any) => {
+interface TooltipPayloadItem {
+  name?: string | number;
+  value?: string | number;
+  fill?: string;
+}
+
+const CustomTooltip = ({
+  active,
+  payload,
+  label,
+}: {
+  active?: boolean;
+  payload?: TooltipPayloadItem[];
+  label?: string | number;
+}) => {
   if (active && payload?.length) {
     return (
       <div className="card-surface rounded p-2 text-xs border border-border-strong">
@@ -95,11 +109,14 @@ export default function OverviewPage() {
     dailyPnl: 0,
     totalRisk: 0,
     activeAccounts: 0,
-    equityChange: 0,
-    dailyPnlPositions: 0,
-    totalRiskPct: '0.00',
-    globalHealthScore: 85
-  };
+    atRiskAccounts: 0,
+    breachedAccounts: 0,
+    winRate: 0,
+    profitFactor: null,
+    maxDrawdown: 0,
+    totalRiskPct: 0,
+    globalHealthScore: 100,
+  } satisfies AnalyticsSummary;
   const curve = equityCurve || [];
   
   const filteredCurve = useMemo(() => {
@@ -112,11 +129,11 @@ export default function OverviewPage() {
     else if (timeRange === "1M") cutoff = new Date(now.setMonth(now.getMonth() - 1));
     else if (timeRange === "3M") cutoff = new Date(now.setMonth(now.getMonth() - 3));
 
-    return curve.filter((point: any) => new Date(point.date) >= cutoff);
+    return curve.filter((point) => new Date(point.date) >= cutoff);
   }, [curve, timeRange]);
 
   const activeAccts = accounts || [];
-  const recentWinsLists = trades?.filter((t: any) => t.pnl && t.pnl > 0).slice(0, 3) || mockRecentWins.slice(0, 0); // fallback to empty if no trades
+  const recentWinsLists = trades?.filter((t) => t.pnl && t.pnl > 0).slice(0, 3) || mockRecentWins.slice(0, 0); // fallback to empty if no trades
 
   return (
     <div className="space-y-5">
@@ -133,14 +150,14 @@ export default function OverviewPage() {
         <MetricCard
           label="Total Equity"
           value={`$${summary.totalEquity.toLocaleString()}`}
-          sub={`↑ +${summary.equityChange}% from last week`}
+          sub={`Realised P&L ${summary.totalPnl >= 0 ? "+" : "-"}$${Math.abs(summary.totalPnl).toLocaleString()}`}
           icon={Wallet}
           delay={0}
         />
         <MetricCard
           label="Daily P&L"
-          value={`+$${summary.dailyPnl.toLocaleString()}`}
-          sub={`Open positions: ${summary.dailyPnlPositions}`}
+          value={`${summary.dailyPnl >= 0 ? "+" : "-"}$${Math.abs(summary.dailyPnl).toLocaleString()}`}
+          sub={`Win rate ${(summary.winRate * 100).toFixed(1)}%`}
           icon={TrendingUp}
           valueClass="text-profit"
           delay={80}
@@ -230,7 +247,7 @@ export default function OverviewPage() {
           <div className="space-y-2">
             {activeAccts.slice(0, 4).map(acct => {
               const cfg = statusConfig[acct.status as keyof typeof statusConfig] ?? statusConfig.ACTIVE;
-              const pct = Math.round((acct.currentDrawdown / acct.totalDrawdown) * 100);
+              const pct = Math.round(acct.drawdownUsage * 100);
               return (
                 <div key={acct.id} className="card-surface-2 rounded p-3">
                   <div className="flex items-center justify-between mb-2">
@@ -242,7 +259,7 @@ export default function OverviewPage() {
                         {acct.firmCode}
                       </div>
                       <div>
-                        <div className="text-xs font-semibold text-foreground">{acct.firm}</div>
+                        <div className="text-xs font-semibold text-foreground">{acct.firmName}</div>
                         <div className="text-2xs text-muted-foreground">{acct.phase}</div>
                       </div>
                     </div>
@@ -281,7 +298,7 @@ export default function OverviewPage() {
             <div className="font-semibold text-foreground text-sm">Recent Wins</div>
           </div>
           <div className="space-y-3">
-            {recentWinsLists.length > 0 ? recentWinsLists.map((w: any, i: number) => (
+            {recentWinsLists.length > 0 ? recentWinsLists.map((w, i: number) => (
               <div key={i} className="flex items-center justify-between">
                 <div>
                   <div className="text-sm font-medium text-foreground">{w.instrument || 'Trade'}</div>
